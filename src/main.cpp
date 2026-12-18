@@ -1,29 +1,115 @@
+#include <winrt/Windows.Foundation.h>
+#include <winrt/Windows.Foundation.Collections.h>
+#include <winrt/Windows.Media.Control.h>
+
 #include <Geode/Geode.hpp>
 #include <Geode/modify/PlayLayer.hpp>
-#include <Windows.h>
+
+#include <condition_variable>
+#include <deque>
+#include <mutex>
+#include <string>
+#include <thread>
+#include <vector>
 
 using namespace geode::prelude;
 
-// Presses the keyboard's play/pause media key. Windows passes it to whatever
-// media is active, so the browser doesn't need to be focused.
-static void pressPlayPause() {
-	INPUT inputs[2] = {};
-	for (auto& input : inputs) {
-		input.type = INPUT_KEYBOARD;
-		input.ki.wVk = VK_MEDIA_PLAY_PAUSE;
-		input.ki.dwFlags = KEYEVENTF_EXTENDEDKEY;
-	}
-	inputs[1].ki.dwFlags |= KEYEVENTF_KEYUP;
+// Talks to Windows' media controls on its own thread, so the game never lags.
+// It sends a real "pause" or "play", not a toggle.
+class MediaController {
+	using Manager = winrt::Windows::Media::Control::GlobalSystemMediaTransportControlsSessionManager;
+	using Session = winrt::Windows::Media::Control::GlobalSystemMediaTransportControlsSession;
+	using Status = winrt::Windows::Media::Control::GlobalSystemMediaTransportControlsSessionPlaybackStatus;
 
-	if (SendInput(2, inputs, sizeof(INPUT)) != 2) {
-		log::warn("Couldn't press the play/pause key");
+	enum class Command { Pause, Resume };
+
+	std::mutex m_mutex;
+	std::condition_variable m_wake;
+	std::deque<Command> m_queue;
+	std::vector<Session> m_paused; // only what we paused ourselves
+
+	static bool isSpotify(Session const& session) {
+		std::wstring id(session.SourceAppUserModelId());
+		for (auto& c : id) {
+			if (c >= L'A' && c <= L'Z') c += L'a' - L'A';
+		}
+		return id.find(L"spotify") != std::wstring::npos;
 	}
-}
+
+	void pausePlaying() {
+		m_paused.clear();
+		auto manager = Manager::RequestAsync().get();
+		for (auto const& session : manager.GetSessions()) {
+			try {
+				if (isSpotify(session)) continue;
+				auto info = session.GetPlaybackInfo();
+				if (!info || info.PlaybackStatus() != Status::Playing) continue;
+				if (session.TryPauseAsync().get()) m_paused.push_back(session);
+			}
+			catch (...) {} // that app closed or refused, try the next one
+		}
+	}
+
+	void resumePaused() {
+		for (auto const& session : m_paused) {
+			try {
+				session.TryPlayAsync().get();
+			}
+			catch (...) {} // the tab was closed
+		}
+		m_paused.clear();
+	}
+
+	void run() {
+		try {
+			winrt::init_apartment();
+		}
+		catch (...) {
+			return;
+		}
+		while (true) {
+			Command command;
+			{
+				std::unique_lock lock(m_mutex);
+				m_wake.wait(lock, [this] { return !m_queue.empty(); });
+				command = m_queue.front();
+				m_queue.pop_front();
+			}
+			try {
+				if (command == Command::Pause) this->pausePlaying();
+				else this->resumePaused();
+			}
+			catch (...) {} // media controls unavailable
+		}
+	}
+
+	void send(Command command) {
+		{
+			std::lock_guard lock(m_mutex);
+			m_queue.push_back(command);
+		}
+		m_wake.notify_one();
+	}
+
+	MediaController() {
+		std::thread([this] { this->run(); }).detach();
+	}
+
+public:
+	static MediaController& get() {
+		// Never destroyed, because its thread runs until the game closes.
+		static auto instance = new MediaController();
+		return *instance;
+	}
+
+	void pause() { this->send(Command::Pause); }
+	void resume() { this->send(Command::Resume); }
+};
 
 class $modify(AutoPausePlayLayer, PlayLayer) {
 	struct Fields {
 		bool m_triggered = false;   // already fired this attempt
-		bool m_videoPaused = false; // we paused it, so we should resume it
+		bool m_videoPaused = false; // we asked for a pause, so undo it later
 	};
 
 	bool shouldPause() {
@@ -39,7 +125,7 @@ class $modify(AutoPausePlayLayer, PlayLayer) {
 	void resumeVideo() {
 		if (!m_fields->m_videoPaused) return;
 		m_fields->m_videoPaused = false;
-		if (Mod::get()->getSettingValue<bool>("resume")) pressPlayPause();
+		if (Mod::get()->getSettingValue<bool>("resume")) MediaController::get().resume();
 	}
 
 	void postUpdate(float dt) {
@@ -47,7 +133,7 @@ class $modify(AutoPausePlayLayer, PlayLayer) {
 		if (this->shouldPause()) {
 			m_fields->m_triggered = true;
 			m_fields->m_videoPaused = true;
-			pressPlayPause();
+			MediaController::get().pause();
 		}
 	}
 

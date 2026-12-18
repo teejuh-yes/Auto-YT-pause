@@ -1,0 +1,25 @@
+name: Build mod
+
+on:
+  workflow_dispatch:
+  push:
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build
+        id: build
+        uses: geode-sdk/build-geode-mod@main
+        with:
+          sdk: given
+          target: Win64
+
+      - name: Upload the .geode file
+        uses: actions/upload-artifact@v4
+        with:
+          name: auto-pause-video
+          path: ${{ steps.build.outputs.build-output }}/*.geode
+          if-no-files-found: error

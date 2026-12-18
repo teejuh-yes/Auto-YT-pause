@@ -12,6 +12,7 @@
 #include <thread>
 #include <vector>
 
+#pragma comment(lib, "windowsapp")
 using namespace geode::prelude;
 
 // Talks to Windows' media controls on its own thread, so the game never lags.

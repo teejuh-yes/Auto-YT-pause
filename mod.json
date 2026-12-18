@@ -1,0 +1,42 @@
+{
+	"geode": "6.1.0",
+	"gd": {
+		"win": "2.2091"
+	},
+	"id": "custom.auto-pause-video",
+	"name": "Auto Pause Video",
+	"version": "v1.0.0",
+	"developer": "Custom",
+	"description": "Pauses your YouTube video at a set percentage, then plays it again after.",
+	"settings": {
+		"enabled": {
+			"type": "bool",
+			"name": "Enabled",
+			"default": true
+		},
+		"percent": {
+			"type": "int",
+			"name": "Pause At Percent",
+			"description": "The video pauses when you reach this percentage.",
+			"default": 50,
+			"min": 1,
+			"max": 99
+		},
+		"resume": {
+			"type": "bool",
+			"name": "Resume After",
+			"description": "Play the video again when you die, finish, restart or leave the level.",
+			"default": true
+		},
+		"practice": {
+			"type": "bool",
+			"name": "Use In Practice Mode",
+			"default": false
+		},
+		"startpos": {
+			"type": "bool",
+			"name": "Use With Start Positions",
+			"default": true
+		}
+	}
+}
